@@ -920,6 +920,7 @@ function viewEditor(){
             <label class="f"><span>Due date</span><input class="in" type="date" id="f-dueDate" value="${esc(d.dueDate)}"></label>
           </div>
           <label class="check"><input type="checkbox" id="f-tax" ${d.taxEnabled ? 'checked' : ''}> Add ${esc(d.taxLabel)} (${esc(d.taxRate)}%)</label>
+          <label class="f"><span>PDF page</span><select class="in" id="f-layout">${[['portrait','Portrait (upright)'],['landscape','Landscape (sideways, fits more)']].map(([v, l]) => `<option value="${v}" ${pageLayout(d) === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           ${d.items.some(r => r.podId) ? `<label class="check"><input type="checkbox" id="f-attachPods" ${d.attachPods !== false ? 'checked' : ''}> Add POD photos to the PDF</label>` : ''}
           <label class="check"><input type="checkbox" id="f-paid" ${d.status === 'paid' ? 'checked' : ''}> Mark as paid</label>
           ${d.status === 'paid' ? `<label class="f"><span>Paid on</span><input class="in" type="date" id="f-paidDate" value="${esc(d.paidDate || '')}"></label>` : ''}
@@ -1268,13 +1269,16 @@ function sheetHTML(inv){
 }
 
 /* ---------- PDF ---------- */
+const pageLayout = inv => inv.layout || state.settings.invoice.layout || 'portrait';
 function buildPDF(inv, into){
   const J = window.jspdf && window.jspdf.jsPDF;
   if (!J) throw new Error('The PDF tool did not load. Check your connection and reload.');
   const s = state.settings, biz = s.business, bank = s.bank, t = totals(inv), b = inv.billTo || {};
   const cols = outCols(inv);
-  const doc = into ? (into.addPage(), into) : new J({unit:'mm', format:'a4'});
-  const W = 210, M = 16, NAVY = [21,24,28], RED = [225,0,0], GREY = [94,110,125], INK = [20,32,43];
+  // Landscape gives the columns more room and puts Bill to beside the business details, so a full week fits on one page.
+  const land = pageLayout(inv) === 'landscape', orient = land ? 'l' : 'p';
+  const doc = into ? (into.addPage('a4', orient), into) : new J({unit:'mm', format:'a4', orientation: orient});
+  const W = land ? 297 : 210, H = land ? 210 : 297, M = land ? 12 : 16, NAVY = [21,24,28], RED = [225,0,0], GREY = [94,110,125], INK = [20,32,43];
   try { doc.addImage(LOGO, 'PNG', M, M - 4, 24, 24 * 87 / 143); } catch(e) {}
   let y = M + 18;
   doc.setFont('helvetica','bold'); doc.setFontSize(18); doc.setTextColor(...NAVY);
@@ -1288,13 +1292,17 @@ function buildPDF(inv, into){
   const meta = [['Invoice no.', inv.number], ['Date', fmtDate(inv.date)], inv.weekEnding && ['Week ending', fmtDate(inv.weekEnding)], inv.dueDate && ['Due date', fmtDate(inv.dueDate)], b.ref && ['Reference', b.ref]].filter(Boolean);
   meta.forEach(([k, v]) => { doc.setFont('helvetica','normal'); doc.setTextColor(...GREY); doc.text(k, W - M - 34, ry, {align:'right'});
     doc.setFont('helvetica','bold'); doc.setTextColor(...INK); doc.text(String(v), W - M, ry, {align:'right'}); ry += 5; });
-  y = Math.max(ly, ry) + 4;
-  doc.setFillColor(...NAVY); doc.rect(M, y, W - 2*M, 0.9, 'F'); doc.setFillColor(...RED); doc.rect(M, y + 0.9, W - 2*M, 0.9, 'F'); y += 9;
-  doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text('BILL TO', M, y); y += 5;
-  doc.setFontSize(11.5); doc.setTextColor(...INK); doc.text(b.name || '-', M, y); y += 5;
-  doc.setFont('helvetica','normal'); doc.setFontSize(9.5); doc.setTextColor(62,76,89);
-  [b.contact && 'Attn: ' + b.contact, ...(String(b.address||'').split('\n')), b.abn && 'ABN ' + b.abn, b.email, b.phone].filter(Boolean).forEach(l => { doc.text(String(l), M, y); y += 4.6; });
-  y += 3;
+  const billTo = (bx, by) => {
+    doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text('BILL TO', bx, by); by += 5;
+    doc.setFontSize(11.5); doc.setTextColor(...INK); doc.text(b.name || '-', bx, by); by += 5;
+    doc.setFont('helvetica','normal'); doc.setFontSize(9.5); doc.setTextColor(62,76,89);
+    [b.contact && 'Attn: ' + b.contact, ...(String(b.address||'').split('\n')), b.abn && 'ABN ' + b.abn, b.email, b.phone].filter(Boolean).forEach(l => { doc.text(String(l), bx, by); by += 4.6; });
+    return by; };
+  if (land) { y = Math.max(ly, ry, billTo(W / 2 - 25, M + 14)) + 2;
+    doc.setFillColor(...NAVY); doc.rect(M, y, W - 2*M, 0.9, 'F'); doc.setFillColor(...RED); doc.rect(M, y + 0.9, W - 2*M, 0.9, 'F'); y += 5; }
+  else { y = Math.max(ly, ry) + 4;
+    doc.setFillColor(...NAVY); doc.rect(M, y, W - 2*M, 0.9, 'F'); doc.setFillColor(...RED); doc.rect(M, y + 0.9, W - 2*M, 0.9, 'F'); y += 9;
+    y = billTo(M, y) + 3; }
   const tw = cols.reduce((a,c) => a + (WIDTH_W[c.width] || 1.6), 0), avail = W - 2*M;
   const columnStyles = {};
   cols.forEach((c, i) => { columnStyles[i] = {cellWidth: (WIDTH_W[c.width] || 1.6) / tw * avail, halign: isRight(c) ? 'right' : 'left'}; });
@@ -1308,9 +1316,9 @@ function buildPDF(inv, into){
     columnStyles,
     didParseCell: data => { if (data.section === 'head' && isRight(cols[data.column.index])) data.cell.styles.halign = 'right'; }
   });
-  y = doc.lastAutoTable.finalY + 7;
-  if (y > 250) { doc.addPage(); y = M + 6; }
-  const tx = W - M - 72;
+  y = doc.lastAutoTable.finalY + (land ? 6 : 7);
+  if (y > H - 47) { doc.addPage('a4', orient); y = M + 6; }
+  const ty = y, tx = W - M - 72;
   const line = (k, v, bold) => { doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(bold ? 12 : 10); doc.setTextColor(...(bold ? NAVY : INK));
     doc.text(k, tx, y); doc.text(v, W - M, y, {align:'right'}); y += bold ? 7 : 5.5; };
   totalRows(inv, t).forEach(([k, v]) => line(k, money(v, inv.currency)));
@@ -1320,9 +1328,10 @@ function buildPDF(inv, into){
     doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.text('PAID', W - M - 13, y + 4.4, {align:'center'});
     if (inv.paidDate) { doc.setFont('helvetica','normal'); doc.setFontSize(8.5); doc.text('on ' + fmtDate(inv.paidDate), W - M - 13, y + 11, {align:'center'}); y += 5; }
     y += 12; }
-  let fy = Math.max(y + 10, 240);
-  if (fy > 270) { doc.addPage(); fy = M + 6; }
-  const half = (W - 2*M) / 2 - 4;
+  // Landscape: payment details and notes sit to the left of the totals. Portrait: below them.
+  let fy = land ? ty : Math.max(y + 10, H - 57);
+  if (!land && fy > H - 27) { doc.addPage('a4', orient); fy = M + 6; }
+  const half = land ? (tx - M - 16) / 2 : (W - 2*M) / 2 - 4;
   const block = (x, title, lines) => { if (!lines.length) return; let yy = fy;
     doc.setFont('helvetica','bold'); doc.setFontSize(8); doc.setTextColor(...GREY); doc.text(title, x, yy); yy += 5;
     doc.setFont('helvetica','normal'); doc.setFontSize(9.5); doc.setTextColor(...INK);
@@ -1330,11 +1339,11 @@ function buildPDF(inv, into){
   block(M, 'PAYMENT DETAILS', [bank.accountName && 'Account name: ' + bank.accountName, bank.bankName && 'Bank: ' + bank.bankName, bank.bsb && 'BSB: ' + bank.bsb, bank.accountNumber && 'Account: ' + bank.accountNumber].filter(Boolean));
   block(M + half + 8, 'NOTES', String(inv.notes||'').split('\n').filter(x => x.trim()));
   if (inv.attachPods !== false) (inv.items || []).forEach((r, i) => { const im = podImgs[r.podId]; if (!im) return;
-    doc.addPage(); doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(...NAVY);
+    doc.addPage('a4', 'p'); doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(...NAVY);
     const dc = cols.find(c => c.type === 'date'), cn = cols.find(c => /con/i.test(c.label));
     doc.text(['POD', `Load ${i + 1}`, dc && cellText(dc, r, inv), cn && r.values[cn.key] && 'Con note ' + r.values[cn.key]].filter(Boolean).join('  ·  '), M, M);
-    const bw = W - 2*M, bh = 297 - 2*M - 8, k = Math.min(bw / im.w, bh / im.h);
-    try { doc.addImage(im.src, 'JPEG', M + (bw - im.w * k) / 2, M + 6, im.w * k, im.h * k); } catch(e) {} });
+    const PW = 210, PM = 16, bw = PW - 2*PM, bh = 297 - 2*PM - 8, k = Math.min(bw / im.w, bh / im.h);
+    try { doc.addImage(im.src, 'JPEG', PM + (bw - im.w * k) / 2, PM + 6, im.w * k, im.h * k); } catch(e) {} });
   return doc;
 }
 /* ---------- invoice folder (computer only) ---------- */
@@ -1542,7 +1551,8 @@ function viewSettings(){
 
     <section class="panel"><div class="panel-h"><h2>Invoice defaults</h2></div>
       <div class="panel-b stack">
-        <div class="grid">${f('invoice','title','Invoice heading')}${f('invoice','prefix','Number prefix')}${f('invoice','nextNumber','Next number','text','inputmode="numeric"')}${f('invoice','dueDays','Payment terms (days)','text','inputmode="numeric"')}</div>
+        <div class="grid">${f('invoice','title','Invoice heading')}${f('invoice','prefix','Number prefix')}${f('invoice','nextNumber','Next number','text','inputmode="numeric"')}${f('invoice','dueDays','Payment terms (days)','text','inputmode="numeric"')}
+          <label class="f"><span>PDF page for new invoices</span><select class="in" data-set="invoice.layout">${[['portrait','Portrait'],['landscape','Landscape']].map(([v, l]) => `<option value="${v}" ${(s.invoice.layout || 'portrait') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
         <div class="grid">${f('invoice','taxLabel','Tax name')}${f('invoice','taxRate','Tax rate %','text','inputmode="decimal"')}${f('invoice','currency','Currency symbol')}${f('invoice','reviewEmail','Send for review to','email')}
           <label class="f"><span>Tax on new invoices</span><label class="check" style="min-height:40px"><input type="checkbox" data-set="invoice.taxEnabled" ${s.invoice.taxEnabled ? 'checked' : ''}> Add tax by default</label></label></div>
         <label class="f"><span>Default notes &amp; terms</span><textarea class="in" rows="2" data-set="invoice.notes">${esc(s.invoice.notes)}</textarea></label>

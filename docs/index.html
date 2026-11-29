@@ -1234,6 +1234,7 @@ function viewPreview(){
     <button class="btn danger" data-del-inv="${esc(inv.id)}">${ICON.trash}Delete</button>
     <button class="btn" data-review="${esc(inv.id)}">${ICON.mail}Email for review</button>
     <button class="btn accent" data-email="${esc(inv.id)}">${ICON.mail}Email ${esc(inv.billTo?.name || 'customer')}</button>
+    <select class="in" style="width:auto" id="pv-layout" data-inv="${esc(inv.id)}" aria-label="PDF page">${[['portrait','Portrait PDF'],['landscape','Landscape PDF']].map(([v, l]) => `<option value="${v}" ${pageLayout(inv) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <button class="btn primary" data-pdf="${esc(inv.id)}">${ICON.pdf}Download PDF</button>
   </div>
   ${inv.example ? `<div class="notice ex" style="margin-bottom:14px">This is an example invoice so you can see the layout. Delete it whenever you like.</div>` : ''}
@@ -1895,6 +1896,8 @@ document.addEventListener('change', async e => {
   if (t.id === 'f-tax' && d) { d.taxEnabled = t.checked; refreshTotals(); return; }
   if (ds.overRow && d) { const r = d.items.find(x => x.id === ds.overRow); if (r) { r.oversize = t.checked; t.closest('.item')?.classList.toggle('over', t.checked); refreshTotals(); } return; }
   if (t.id === 'f-paid' && d) { d.status = t.checked ? 'paid' : 'unpaid'; if (t.checked) d.paidDate = d.paidDate || isoToday(); else { delete d.paidDate; delete d.paidNote; } render(); return; }
+  if (t.id === 'pv-layout') { const inv = state.invoices.find(i => i.id === t.dataset.inv); if (!inv) return;
+    await safe(Store.put('invoices', inv.id, {...inv, layout: t.value}), t.value === 'landscape' ? 'PDF will be landscape' : 'PDF will be portrait'); return; }
   if (t.id === 'f-attachPods' && d) { d.attachPods = t.checked; return; }
   if (ds.pick && state.modal?.type === 'podpick') { const m = state.modal; m.pick = t.checked ? [...new Set([...m.pick, ds.pick])] : m.pick.filter(x => x !== ds.pick); renderModal(); return; }
   if (ds.podNew !== undefined && t.files?.length) { toast('Saving photo…'); const ids = await addPodFiles([...t.files]); t.value = ''; if (ids.length) { toast(ids.length > 1 ? `${ids.length} PODs saved` : 'POD saved. Add its details now or later.'); render(); if (ids.length === 1) openPodEditor(ids[0]); } return; }
